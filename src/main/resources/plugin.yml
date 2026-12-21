@@ -1,0 +1,16 @@
+name: NosmiPvP
+version: '1.0'
+main: ru.nosmiworld.nosmipvp.NosmiPvP
+api-version: '1.21'
+softdepend: [RealPermissions, xTrap]
+
+commands:
+  kit:
+    description: Получить или создать кит
+    aliases: [кит]
+  kits:
+    description: Меню всех китов с предпросмотром
+    aliases: [киты]
+  pvp:
+    description: Управление и статус PvP-режима
+    aliases: [ct, combat]
