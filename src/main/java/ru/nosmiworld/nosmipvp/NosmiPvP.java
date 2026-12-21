@@ -367,6 +367,205 @@ public class NosmiPvP extends JavaPlugin implements Listener, TabCompleter {
     private String formatSec(long ms) {
         return String.format(Locale.US, "%.1f", Math.ceil(ms / 100.0) / 10.0);
     }
+        @Override
+    public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
+        String name = cmd.getName().toLowerCase();
+        List<String> list = new ArrayList<>();
+
+        if (name.equals("kit")) {
+            if (args.length == 1) {
+                if (sender.hasPermission("nosmipvp.admin")) {
+                    list.addAll(Arrays.asList("create", "delete", "reload"));
+                }
+                ConfigurationSection kits = kitsConfig.getConfigurationSection("kits");
+                if (kits != null) {
+                    for (String k : kits.getKeys(false)) {
+                        if (sender.hasPermission("nosmipvp.kit." + k) || sender.hasPermission("nosmipvp.admin")) {
+                            list.add(k);
+                        }
+                    }
+                }
+            } else if (args.length == 2 && sender.hasPermission("nosmipvp.admin")) {
+                if (args[0].equalsIgnoreCase("delete")) {
+                    ConfigurationSection kits = kitsConfig.getConfigurationSection("kits");
+                    if (kits != null) list.addAll(kits.getKeys(false));
+                } else if (args[0].equalsIgnoreCase("create")) {
+                    list.add("start");
+                }
+            } else if (args.length == 3 && args[0].equalsIgnoreCase("create") && sender.hasPermission("nosmipvp.admin")) {
+                list.addAll(Arrays.asList("5 секунд", "10 минут", "12 часов", "1 день", "7 дней"));
+            }
+        } else if (name.equals("pvp")) {
+            if (args.length == 1) {
+                list.add("status");
+                if (sender.hasPermission("nosmipvp.admin")) {
+                    list.addAll(Arrays.asList("tag", "untag"));
+                }
+            } else if (args.length == 2 && sender.hasPermission("nosmipvp.admin")) {
+                for (Player p : Bukkit.getOnlinePlayers()) list.add(p.getName());
+            }
+        }
+
+        String cur = args[args.length - 1].toLowerCase();
+        return list.stream().filter(s -> s.toLowerCase().startsWith(cur)).collect(Collectors.toList());
+    }
+    @Override
+    public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        String name = cmd.getName().toLowerCase();
+
+        if (name.equals("pvp")) {
+            if (args.length == 0 || args[0].equalsIgnoreCase("status")) {
+                if (!(sender instanceof Player p)) return true;
+                if (isInPvP(p)) {
+                    long left = pvpExpire.get(p.getUniqueId()) - System.currentTimeMillis();
+                    p.sendMessage(color("&#FF4B4B⚔ &cВы в &lПвП-Режиме&c! Осталось: &e" + formatSec(left) + " сек."));
+                } else {
+                    p.sendMessage(color("&#55FF55✔ &aВы не находитесь в ПвП-Режиме."));
+                }
+                return true;
+            }
+            if (sender.hasPermission("nosmipvp.admin") && args.length >= 2) {
+                Player target = Bukkit.getPlayer(args[1]);
+                if (target == null) {
+                    sender.sendMessage(color("&cИгрок не в сети!"));
+                    return true;
+                }
+                if (args[0].equalsIgnoreCase("tag")) {
+                    enterPvP(target);
+                    sender.sendMessage(color("&aИгроку &e" + target.getName() + " &aвыдан ПвП-Режим."));
+                } else if (args[0].equalsIgnoreCase("untag")) {
+                    endPvP(target, true);
+                    sender.sendMessage(color("&aС игрока &e" + target.getName() + " &aснят ПвП-Режим."));
+                }
+                return true;
+            }
+            return true;
+        }
+
+        if (!(sender instanceof Player p)) {
+            sender.sendMessage("Только для игроков!");
+            return true;
+        }
+
+        if (name.equals("kits")) {
+            openKitsMenu(p);
+            return true;
+        }
+
+        if (name.equals("kit")) {
+            if (args.length == 0) {
+                openKitsMenu(p);
+                return true;
+            }
+            if (args[0].equalsIgnoreCase("reload") && p.hasPermission("nosmipvp.admin")) {
+                loadKitsFile();
+                p.sendMessage(color("&#55FF55✔ &aКонфиг китов перезагружен!"));
+                return true;
+            }
+            if (args[0].equalsIgnoreCase("delete") && p.hasPermission("nosmipvp.admin")) {
+                if (args.length < 2) {
+                    p.sendMessage(color("&cИспользование: /kit delete <название>"));
+                    return true;
+                }
+                String kitId = args[1].toLowerCase();
+                if (!kitsConfig.isConfigurationSection("kits." + kitId)) {
+                    p.sendMessage(color("&cКит &e" + kitId + " &cне найден!"));
+                    return true;
+                }
+                kitsConfig.set("kits." + kitId, null);
+                saveKitsFile();
+                p.sendMessage(color("&#55FF55✔ &aКит &e" + kitId + " &aудалён."));
+                return true;
+            }
+            if (args[0].equalsIgnoreCase("create") && p.hasPermission("nosmipvp.admin")) {
+                if (args.length < 3) {
+                    p.sendMessage(color("&cИспользование: /kit create <название> <кд> &7(пример: /kit create start 12 часов)"));
+                    return true;
+                }
+                String kitId = args[1].toLowerCase().replaceAll("[^a-zа-я0-9_-]", "");
+                if (kitId.isEmpty()) {
+                    p.sendMessage(color("&cНекорректное название кита!"));
+                    return true;
+                }
+                String timeStr = String.join(" ", Arrays.copyOfRange(args, 2, args.length));
+                long cooldownMs = parseDuration(timeStr);
+                if (cooldownMs < 0) {
+                    p.sendMessage(color("&cНеверный формат времени! Примеры: &e5 секунд&c, &e30 минут&c, &e12 часов&c, &e7 дней"));
+                    return true;
+                }
+                ItemStack icon = p.getInventory().getItemInMainHand();
+                if (icon.getType() == Material.AIR) icon = new ItemStack(Material.CHEST);
+
+                kitsConfig.set("kits." + kitId + ".cooldown", cooldownMs);
+                kitsConfig.set("kits." + kitId + ".icon", icon.getType().name());
+                kitsConfig.set("kits." + kitId + ".contents", Arrays.asList(p.getInventory().getStorageContents()));
+                kitsConfig.set("kits." + kitId + ".armor", Arrays.asList(p.getInventory().getArmorContents()));
+                kitsConfig.set("kits." + kitId + ".offhand", p.getInventory().getItemInOffHand());
+                saveKitsFile();
+
+                p.sendMessage(color("&#55FF55✔ &aКит &e" + kitId + " &aуспешно создан!"));
+                p.sendMessage(color(" &8• &7Кулдаун: &#FFD700" + formatDuration(cooldownMs)));
+                p.sendMessage(color(" &8• &7Право для RealPermissions: &#8FD2FFnosmipvp.kit." + kitId));
+                return true;
+            }
+            claimKit(p, args[0].toLowerCase());
+            return true;
+        }
+        return false;
+    }
+    private void claimKit(Player p, String kitId) {
+        if (!kitsConfig.isConfigurationSection("kits." + kitId)) {
+            p.sendMessage(color("&#FF4B4B✖ &cКит &e" + kitId + " &cне существует!"));
+            return;
+        }
+        String perm = "nosmipvp.kit." + kitId;
+        if (!p.hasPermission(perm) && !p.hasPermission("nosmipvp.admin")) {
+            p.sendMessage(color("&#FF4B4B✖ &cУ вас нет доступа к набору &e" + kitId + "&c! &7(Право: " + perm + ")"));
+            p.playSound(p.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
+            return;
+        }
+        long cooldown = kitsConfig.getLong("kits." + kitId + ".cooldown", 0L);
+        long lastUsed = kitsConfig.getLong("cooldowns." + p.getUniqueId() + "." + kitId, 0L);
+        long now = System.currentTimeMillis();
+
+        if (!p.hasPermission("nosmipvp.kit.bypass") && (lastUsed + cooldown) > now) {
+            long left = (lastUsed + cooldown) - now;
+            p.sendMessage(color("&#FF4B4B✖ &cНабор &e" + kitId + " &cбудет доступен через: &#FFD700" + formatDuration(left)));
+            p.playSound(p.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
+            return;
+        }
+        List<?> rawContents = kitsConfig.getList("kits." + kitId + ".contents", Collections.emptyList());
+        List<?> rawArmor = kitsConfig.getList("kits." + kitId + ".armor", Collections.emptyList());
+        ItemStack offhand = kitsConfig.getItemStack("kits." + kitId + ".offhand");
+
+        List<ItemStack> toGive = new ArrayList<>();
+        for (Object obj : rawContents) {
+            if (obj instanceof ItemStack item && item.getType() != Material.AIR) toGive.add(item.clone());
+        }
+        ItemStack[] armor = p.getInventory().getArmorContents();
+        for (int i = 0; i < Math.min(4, rawArmor.size()); i++) {
+            if (rawArmor.get(i) instanceof ItemStack arm && arm.getType() != Material.AIR) {
+                if (armor[i] == null || armor[i].getType() == Material.AIR) armor[i] = arm.clone();
+                else toGive.add(arm.clone());
+            }
+        }
+        p.getInventory().setArmorContents(armor);
+
+        if (offhand != null && offhand.getType() != Material.AIR) {
+            if (p.getInventory().getItemInOffHand().getType() == Material.AIR) p.getInventory().setItemInOffHand(offhand.clone());
+            else toGive.add(offhand.clone());
+        }
+        for (ItemStack item : toGive) {
+            HashMap<Integer, ItemStack> leftOver = p.getInventory().addItem(item);
+            for (ItemStack drop : leftOver.values()) p.getWorld().dropItemNaturally(p.getLocation(), drop);
+        }
+        kitsConfig.set("cooldowns." + p.getUniqueId() + "." + kitId, now);
+        saveKitsFile();
+
+        p.sendMessage(color("&#55FF55✔ &aВы успешно получили набор &#FFD700&l" + kitId.toUpperCase() + "&a!"));
+        p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.2f);
+    }
+
       private void openKitsMenu(Player p) {
         Inventory inv = Bukkit.createInventory(null, 45, GUI_KITS);
         fillGlass(inv, Material.BLACK_STAINED_GLASS_PANE, Material.LIGHT_BLUE_STAINED_GLASS_PANE);
